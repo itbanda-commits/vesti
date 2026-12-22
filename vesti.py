@@ -30,6 +30,21 @@ poslednja_provera = None
 prva_provera = True
 
 
+def slika(stavka):
+    for el in stavka:
+        oznaka = el.tag.split("}")[-1]
+        url = el.get("url", "")
+        vrsta = el.get("type", "") + el.get("medium", "")
+        if url.startswith("http") and (oznaka == "thumbnail" or (oznaka in ("enclosure", "content")
+                and ("image" in vrsta or re.search(r"\.(jpe?g|png|webp)", url, re.I)))):
+            return url
+    for el in stavka:
+        m = re.search(r"""<img[^>]+src=["'](https?://[^"']+)""", el.text or "")
+        if m:
+            return html.unescape(m.group(1))
+    return ""
+
+
 def preuzmi(naziv, url):
     zahtev = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (vesti)"})
     with urllib.request.urlopen(zahtev, timeout=20) as odgovor:
@@ -47,7 +62,7 @@ def preuzmi(naziv, url):
             vreme = datetime.now(timezone.utc)
         opis = html.unescape(re.sub(r"<[^>]+>", "", stavka.findtext("description") or ""))
         yield {"naslov": html.unescape(naslov), "link": link, "izvor": naziv,
-               "vreme": vreme, "opis": opis.strip()[:200]}
+               "vreme": vreme, "opis": opis.strip()[:200], "slika": slika(stavka)}
 
 
 def proveri():
@@ -93,8 +108,29 @@ h1{font:700 2.4rem Georgia,serif;margin:.5rem 0}
 h2{font:700 1.15rem/1.35 Georgia,serif;margin:.2rem 0}
 a{color:inherit;text-decoration:none}a:hover{color:var(--akcenat);text-decoration:underline}
 article{border-top:1px solid var(--linija);padding:.9rem 0}
+img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:6px}
+nav{display:flex;flex-wrap:wrap;gap:.4rem;margin:.8rem 0}
+button,input{font:inherit;color:inherit;background:transparent;border:1px solid var(--linija);border-radius:6px;padding:.3rem .7rem}
+button[aria-pressed=true]{background:var(--akcenat);color:var(--bg)}
+input{width:100%;box-sizing:border-box}
 small,p{color:var(--sivo);margin:.2rem 0}b{color:var(--akcenat)}
 """
+
+
+SKRIPTA = """<script>
+const q=document.getElementById("q");
+let portal=decodeURIComponent(location.hash.slice(1))||"Sve";
+function filtriraj(){
+  const t=q.value.toLowerCase();
+  document.querySelectorAll("article").forEach(a=>a.hidden=
+    (portal!=="Sve"&&a.dataset.p!==portal)||!a.textContent.toLowerCase().includes(t));
+  document.querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.p===portal));
+}
+document.querySelectorAll("button").forEach(b=>b.onclick=()=>{portal=b.dataset.p;location.hash=portal;filtriraj()});
+q.oninput=filtriraj;
+filtriraj();
+setInterval(()=>{if(!q.value)location.reload()},300000);
+</script>"""
 
 
 def stranica():
@@ -102,18 +138,23 @@ def stranica():
     provera = poslednja_provera.strftime("%H:%M") if poslednja_provera else "u toku"
     delovi = [f'<!doctype html><html lang="sr"><meta charset="utf-8">'
               f'<meta name="viewport" content="width=device-width,initial-scale=1">'
-              f'<meta http-equiv="refresh" content="300"><title>Vesti</title><style>{STIL}</style>'
+              f'<title>Vesti</title><style>{STIL}</style>'
               f'<h1>Vesti</h1><p>Poslednja provera: {provera}</p>']
     if greske:
         delovi.append(f'<p>Trenutno nedostupno: {e(", ".join(greske))}</p>')
+    dugmad = "".join(f'<button data-p="{e(n)}">{e(n)}</button>' for n in ["Sve", *IZVORI])
+    delovi.append(f'<input id="q" type="search" placeholder="Pretraži vesti" aria-label="Pretraži vesti"><nav>{dugmad}</nav>')
     if not vesti:
         delovi.append("<p>Još nema vesti. Osvežite stranicu za nekoliko sekundi.</p>")
     for v in vesti.values():
         nova = "<b>Novo</b> " if v.get("nova") else ""
         vreme = v["vreme"].astimezone().strftime("%d.%m. %H:%M")
-        delovi.append(f'<article><small>{nova}{e(v["izvor"])}, {vreme}</small>'
+        img = (f'<img src="{e(v["slika"])}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">'
+               if v.get("slika") else "")
+        delovi.append(f'<article data-p="{e(v["izvor"])}">{img}<small>{nova}{e(v["izvor"])}, {vreme}</small>'
                       f'<h2><a href="{e(v["link"])}" target="_blank" rel="noopener">{e(v["naslov"])}</a></h2>'
                       f'<p>{e(v["opis"])}</p></article>')
+    delovi.append(SKRIPTA)
     return "".join(delovi)
 
 
